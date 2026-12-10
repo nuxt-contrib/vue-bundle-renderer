@@ -39,25 +39,25 @@
     "@codspeed/vitest-plugin": "^6.1.1",
     "@nuxt/eslint-config": "^1.17.0",
     "@types/node": "^26.6.11",
-    "@vitest/coverage-v8": "^5.1.1",
-    "eslint": "^10.15.0",
-    "pkg-pr-new": "^0.0.94",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "pkg-pr-new": "^0.0.95",
     "std-env": "^4.3.0",
-    "tsdown": "0.23.7",
+    "tsdown": "0.23.9",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vitest": "5.1.1",
-    "vue": "3.5.46"
+    "vite": "^8.4.2",
+    "vitest": "5.1.2",
+    "vue": "3.5.47"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "^26.13.1",
+      "version": "^26.15.0",
       "onFail": "download"
     },
     "packageManager": {
       "name": "pnpm",
-      "version": "12.21.0",
+      "version": "12.28.0",
       "onFail": "download"
     }
   }
