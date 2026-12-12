@@ -170,6 +170,42 @@ describe('precomputed dependencies', () => {
     expect(precomputedResult.renderResourceHints()).toBe(manifestResult.renderResourceHints())
   })
 
+  it('should order the styles of imported chunks before the importer\'s own styles', async () => {
+    // a page that imports a shared component chunk, as Vite emits it: on the client
+    // `__vitePreload` loads `shared.css` before `page.css`, so the page's rules win
+    const manifest: Manifest = {
+      'entry.js': { file: 'entry.js', resourceType: 'script', isEntry: true, css: ['entry.css'], dynamicImports: ['page.vue'] },
+      'page.vue': { file: 'page.js', resourceType: 'script', isDynamicEntry: true, css: ['page.css'], imports: ['entry.js', '_shared.js'] },
+      '_shared.js': { file: 'shared.js', resourceType: 'script', css: ['shared.css'], imports: ['entry.js'] },
+      'entry.css': { file: 'entry.css', resourceType: 'style' },
+      'page.css': { file: 'page.css', resourceType: 'style' },
+      'shared.css': { file: 'shared.css', resourceType: 'style' },
+    }
+    const precomputed = precomputeDependencies(manifest)
+    const context = createRendererContext({ manifest })
+    expect(Object.keys(precomputed.dependencies['page.vue']!.styles)).toEqual(['entry.css', 'shared.css', 'page.css'])
+    expect(Object.keys(getModuleDependencies('page.vue', context).styles)).toEqual(['entry.css', 'shared.css', 'page.css'])
+
+    for (const options of [{ manifest }, { precomputed }]) {
+      const renderer = createRenderer(() => ({}), { ...options, renderToString: () => '', buildAssetsURL: id => `/_nuxt/${id}` })
+      const result = await renderer.renderToString({ modules: new Set(['page.vue']) })
+      expect([...result.renderStyles().matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/_nuxt/entry.css', '/_nuxt/shared.css', '/_nuxt/page.css'])
+    }
+  })
+
+  it('should keep a stylesheet that an import already brings in at its earlier position', () => {
+    const manifest: Manifest = {
+      'page.vue': { file: 'page.js', resourceType: 'script', css: ['page.css', 'common.css'], imports: ['_a.js', '_b.js'] },
+      '_a.js': { file: 'a.js', resourceType: 'script', css: ['common.css', 'a.css'] },
+      '_b.js': { file: 'b.js', resourceType: 'script', css: ['b.css'], imports: ['_a.js'] },
+      'page.css': { file: 'page.css', resourceType: 'style' },
+      'common.css': { file: 'common.css', resourceType: 'style' },
+      'a.css': { file: 'a.css', resourceType: 'style' },
+      'b.css': { file: 'b.css', resourceType: 'style' },
+    }
+    expect(Object.keys(precomputeDependencies(manifest).dependencies['page.vue']!.styles)).toEqual(['common.css', 'a.css', 'b.css', 'page.css'])
+  })
+
   it('should resolve styles for every module in an import cycle regardless of manifest order', () => {
     const entries: Manifest = {
       'a.js': { file: 'a.js', resourceType: 'script', imports: ['_shared.js'] },
