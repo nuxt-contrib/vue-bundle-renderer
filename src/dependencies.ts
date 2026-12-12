@@ -19,6 +19,21 @@ interface Tarjan {
   count: number
 }
 
+/**
+ * A module's own stylesheets go after those of the modules it imports, the
+ * order in which Vite loads them on the client (`__vitePreload`) and bundles
+ * them, so rules of equal specificity in the importer win. A stylesheet an
+ * import already brought in keeps that earlier position.
+ */
+function addOwnStyles(manifest: Manifest, css: readonly string[] | undefined, styles: ModuleDependencies['styles']) {
+  for (const id of css || EMPTY) {
+    const cssResource = manifest[id]
+    if (cssResource && !(id in styles)) {
+      styles[id] = cssResource
+    }
+  }
+}
+
 function collectComponent(manifest: Manifest, root: string, component: Map<string, ModuleDependencies>): ModuleDependencies {
   const deps: ModuleDependencies = { scripts: {}, styles: {}, preload: {}, prefetch: {} }
   const visited = new Set<string>()
@@ -28,12 +43,17 @@ function collectComponent(manifest: Manifest, root: string, component: Map<strin
     if (moduleId === root) {
       Object.assign(deps.scripts, partial.scripts)
     }
-    Object.assign(deps.styles, partial.styles)
     Object.assign(deps.preload, partial.preload)
     Object.assign(deps.prefetch, partial.prefetch)
     for (const depId of manifest[moduleId]!.imports || EMPTY) {
       if (component.has(depId) && !visited.has(depId)) {
         walk(depId)
+      }
+    }
+    // after the cycle members it imports, as in `visit`
+    for (const id in partial.styles) {
+      if (!(id in deps.styles)) {
+        deps.styles[id] = partial.styles[id]!
       }
     }
   }
@@ -66,7 +86,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
   for (const css of meta.css || EMPTY) {
     const cssResource = manifest[css]
     if (cssResource) {
-      deps.styles[css] = deps.prefetch[css] = cssResource
+      deps.prefetch[css] = cssResource
       if (cssResource.preload) {
         deps.preload[css] = cssResource
       }
@@ -109,6 +129,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
     Object.assign(deps.preload, depDeps.preload)
     Object.assign(deps.prefetch, depDeps.prefetch)
   }
+  addOwnStyles(manifest, meta.css, deps.styles)
 
   if (!frame) {
     resolved[moduleId] = deps
