@@ -171,8 +171,6 @@ describe('precomputed dependencies', () => {
   })
 
   it('should order the styles of imported chunks before the importer\'s own styles', async () => {
-    // a page that imports a shared component chunk, as Vite emits it: on the client
-    // `__vitePreload` loads `shared.css` before `page.css`, so the page's rules win
     const manifest: Manifest = {
       'entry.js': { file: 'entry.js', resourceType: 'script', isEntry: true, css: ['entry.css'], dynamicImports: ['page.vue'] },
       'page.vue': { file: 'page.js', resourceType: 'script', isDynamicEntry: true, css: ['page.css'], imports: ['entry.js', '_shared.js'] },
@@ -193,17 +191,127 @@ describe('precomputed dependencies', () => {
     }
   })
 
-  it('should keep a stylesheet that an import already brings in at its earlier position', () => {
+  it('should preserve sibling import order and keep duplicate or diamond stylesheets at their earlier position', () => {
     const manifest: Manifest = {
-      'page.vue': { file: 'page.js', resourceType: 'script', css: ['page.css', 'common.css'], imports: ['_a.js', '_b.js'] },
-      '_a.js': { file: 'a.js', resourceType: 'script', css: ['common.css', 'a.css'] },
-      '_b.js': { file: 'b.js', resourceType: 'script', css: ['b.css'], imports: ['_a.js'] },
+      'page.vue': { file: 'page.js', resourceType: 'script', css: ['page.css', 'common.css'], imports: ['_first.js', '_second.js'] },
+      '_first.js': { file: 'first.js', resourceType: 'script', css: ['common.css', 'first.css'], imports: ['_leaf.js'] },
+      '_second.js': { file: 'second.js', resourceType: 'script', css: ['second.css'], imports: ['_leaf.js', '_first.js'] },
+      '_leaf.js': { file: 'leaf.js', resourceType: 'script', css: ['leaf.css'] },
       'page.css': { file: 'page.css', resourceType: 'style' },
       'common.css': { file: 'common.css', resourceType: 'style' },
+      'first.css': { file: 'first.css', resourceType: 'style' },
+      'second.css': { file: 'second.css', resourceType: 'style' },
+      'leaf.css': { file: 'leaf.css', resourceType: 'style' },
+    }
+    const precomputed = precomputeDependencies(manifest)
+    const context = createRendererContext({ manifest })
+    const expected = ['leaf.css', 'common.css', 'first.css', 'second.css', 'page.css']
+    expect(Object.keys(precomputed.dependencies['page.vue']!.styles)).toEqual(expected)
+    expect(Object.keys(getModuleDependencies('page.vue', context).styles)).toEqual(expected)
+
+    const independentSiblings: Manifest = {
+      ...manifest,
+      'page.vue': { ...manifest['page.vue']!, imports: ['_second.js', '_first.js'] },
+      '_second.js': { ...manifest['_second.js']!, imports: ['_leaf.js'] },
+    }
+    const siblingOrder = ['leaf.css', 'second.css', 'common.css', 'first.css', 'page.css']
+    expect(Object.keys(precomputeDependencies(independentSiblings).dependencies['page.vue']!.styles)).toEqual(siblingOrder)
+    expect(Object.keys(getModuleDependencies('page.vue', createRendererContext({ manifest: independentSiblings })).styles)).toEqual(siblingOrder)
+  })
+
+  it('should not include dynamic import styles in the importer\'s own styles', () => {
+    const manifest: Manifest = {
+      'page.vue': { file: 'page.js', resourceType: 'script', css: ['page.css'], imports: ['_shared.js'], dynamicImports: ['_lazy.js'] },
+      '_shared.js': { file: 'shared.js', resourceType: 'script', css: ['shared.css'] },
+      '_lazy.js': { file: 'lazy.js', resourceType: 'script', css: ['lazy.css'], imports: ['_lazy-dep.js'] },
+      '_lazy-dep.js': { file: 'lazy-dep.js', resourceType: 'script', css: ['lazy-dep.css'] },
+      'page.css': { file: 'page.css', resourceType: 'style' },
+      'shared.css': { file: 'shared.css', resourceType: 'style' },
+      'lazy.css': { file: 'lazy.css', resourceType: 'style' },
+      'lazy-dep.css': { file: 'lazy-dep.css', resourceType: 'style' },
+    }
+    const precomputed = precomputeDependencies(manifest)
+    const context = createRendererContext({ manifest })
+    expect(Object.keys(precomputed.dependencies['page.vue']!.styles)).toEqual(['shared.css', 'page.css'])
+    expect(Object.keys(getModuleDependencies('page.vue', context).styles)).toEqual(['shared.css', 'page.css'])
+    expect(Object.keys(precomputed.dependencies['_lazy.js']!.styles)).toEqual(['lazy-dep.css', 'lazy.css'])
+  })
+
+  it('should preserve script, preload, and prefetch ordering when reordering styles', () => {
+    const manifest: Manifest = {
+      'page.vue': {
+        file: 'page.js',
+        resourceType: 'script',
+        module: true,
+        preload: true,
+        sideEffects: true,
+        css: ['page.css'],
+        assets: ['page.png'],
+        imports: ['_shared.js'],
+      },
+      '_shared.js': {
+        file: 'shared.js',
+        resourceType: 'script',
+        module: true,
+        preload: true,
+        css: ['shared.css'],
+        assets: ['shared.png'],
+      },
+      'page.css': { file: 'page.css', resourceType: 'style', preload: true, prefetch: true },
+      'shared.css': { file: 'shared.css', resourceType: 'style', preload: true, prefetch: true },
+      'page.png': { file: 'page.png', resourceType: 'image', preload: true, prefetch: true },
+      'shared.png': { file: 'shared.png', resourceType: 'image', preload: true, prefetch: true },
+    }
+    const deps = precomputeDependencies(manifest).dependencies['page.vue']!
+    expect(Object.keys(deps.styles)).toEqual(['shared.css', 'page.css'])
+    expect(Object.keys(deps.scripts)).toEqual(['page.vue'])
+    expect(Object.keys(deps.preload)).toEqual(['page.vue', 'page.css', 'page.png', '_shared.js', 'shared.css', 'shared.png'])
+    expect(Object.keys(deps.prefetch)).toEqual(['page.css', 'page.png', 'shared.css', 'shared.png'])
+  })
+
+  it('should preserve import order between external modules and cycle members for styles', async () => {
+    const entries: Manifest = {
+      'a.js': { file: 'a.js', resourceType: 'script', css: ['a.css'], imports: ['ext-before.js', 'b.js'] },
+      'b.js': { file: 'b.js', resourceType: 'script', css: ['b.css'], imports: ['a.js', 'ext-after.js'] },
+      'ext-before.js': { file: 'ext-before.js', resourceType: 'script', css: ['ext-before.css'] },
+      'ext-after.js': { file: 'ext-after.js', resourceType: 'script', css: ['ext-after.css'] },
       'a.css': { file: 'a.css', resourceType: 'style' },
       'b.css': { file: 'b.css', resourceType: 'style' },
+      'ext-before.css': { file: 'ext-before.css', resourceType: 'style' },
+      'ext-after.css': { file: 'ext-after.css', resourceType: 'style' },
     }
-    expect(Object.keys(precomputeDependencies(manifest).dependencies['page.vue']!.styles)).toEqual(['common.css', 'a.css', 'b.css', 'page.css'])
+    const orders = [
+      Object.keys(entries),
+      ['b.js', 'ext-after.js', 'a.js', 'ext-before.js', 'a.css', 'b.css', 'ext-before.css', 'ext-after.css'],
+    ]
+
+    for (const order of orders) {
+      const manifest: Manifest = Object.fromEntries(order.map(id => [id, entries[id]!]))
+      const precomputed = precomputeDependencies(manifest)
+      const context = createRendererContext({ manifest })
+      expect(Object.keys(precomputed.dependencies['a.js']!.styles)).toEqual(['ext-before.css', 'ext-after.css', 'b.css', 'a.css'])
+      expect(Object.keys(getModuleDependencies('a.js', context).styles)).toEqual(['ext-before.css', 'ext-after.css', 'b.css', 'a.css'])
+      expect(Object.keys(precomputed.dependencies['b.js']!.styles)).toEqual(['ext-before.css', 'a.css', 'ext-after.css', 'b.css'])
+      expect(Object.keys(getModuleDependencies('b.js', context).styles)).toEqual(['ext-before.css', 'a.css', 'ext-after.css', 'b.css'])
+
+      for (const options of [{ manifest }, { precomputed }]) {
+        const renderer = createRenderer(() => ({}), { ...options, renderToString: () => '', buildAssetsURL: id => `/_nuxt/${id}` })
+        const resultA = await renderer.renderToString({ modules: new Set(['a.js']) })
+        expect([...resultA.renderStyles().matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual([
+          '/_nuxt/ext-before.css',
+          '/_nuxt/ext-after.css',
+          '/_nuxt/b.css',
+          '/_nuxt/a.css',
+        ])
+        const resultB = await renderer.renderToString({ modules: new Set(['b.js']) })
+        expect([...resultB.renderStyles().matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual([
+          '/_nuxt/ext-before.css',
+          '/_nuxt/a.css',
+          '/_nuxt/ext-after.css',
+          '/_nuxt/b.css',
+        ])
+      }
+    }
   })
 
   it('should resolve styles for every module in an import cycle regardless of manifest order', () => {
@@ -250,14 +358,16 @@ describe('precomputed dependencies', () => {
       const precomputed = precomputeDependencies(manifest).dependencies
       const context = createRendererContext({ manifest })
       for (const get of [(id: string) => precomputed[id]!, (id: string) => getModuleDependencies(id, context)]) {
-        expect(Object.keys(get('entry.js').styles).sort()).toEqual(['a.css', 'b.css', 'c.css', 'd.css', 'entry.css', 'leaf.css'])
+        expect(Object.keys(get('entry.js').styles)).toEqual(['leaf.css', 'd.css', 'c.css', 'b.css', 'a.css', 'entry.css'])
         expect(Object.keys(get('entry.js').scripts)).toEqual(['entry.js'])
+        expect(Object.keys(get('a.js').styles)).toEqual(['leaf.css', 'd.css', 'c.css', 'b.css', 'a.css'])
+        expect(Object.keys(get('b.js').styles)).toEqual(['leaf.css', 'a.css', 'd.css', 'c.css', 'b.css'])
         for (const id of ['a.js', 'b.js']) {
-          expect(Object.keys(get(id).styles).sort()).toEqual(['a.css', 'b.css', 'c.css', 'd.css', 'leaf.css'])
           expect(Object.keys(get(id).scripts)).toEqual([id])
         }
+        expect(Object.keys(get('c.js').styles)).toEqual(['leaf.css', 'd.css', 'c.css'])
+        expect(Object.keys(get('d.js').styles)).toEqual(['c.css', 'leaf.css', 'd.css'])
         for (const id of ['c.js', 'd.js']) {
-          expect(Object.keys(get(id).styles).sort()).toEqual(['c.css', 'd.css', 'leaf.css'])
           expect(Object.keys(get(id).scripts)).toEqual([])
         }
         expect(Object.keys(get('leaf.js').styles)).toEqual(['leaf.css'])

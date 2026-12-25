@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { joinURL } from 'ufo'
 
+import type { Manifest } from '../src/types'
 import type { SSRContext } from '../src/runtime'
-import { createRendererContext, getPreloadLinks, getPrefetchLinks, getRequestDependencies, renderStyles } from '../src/runtime'
+import { createRendererContext, getAllDependencies, getPreloadLinks, getPrefetchLinks, getRequestDependencies, renderStyles } from '../src/runtime'
 import { precomputeDependencies } from '../src/precompute'
 import { normalizeViteManifest } from '../src/vite'
 import viteManifest from './fixtures/vite-manifest.json'
@@ -138,5 +139,33 @@ describe('dependencies', () => {
         "about.css",
       ]
     `)
+  })
+
+  it('orders entrypoint and imported chunk styles before page styles regardless of module arrival order or cache state', () => {
+    const manifest: Manifest = {
+      'entry.js': { file: 'entry.js', resourceType: 'script', isEntry: true, css: ['entry.css'], imports: ['_vendor.js'] },
+      '_vendor.js': { file: 'vendor.js', resourceType: 'script', css: ['vendor.css'] },
+      'page.vue': { file: 'page.js', resourceType: 'script', isDynamicEntry: true, css: ['page.css'], imports: ['entry.js', 'child.vue'] },
+      'child.vue': { file: 'child.js', resourceType: 'script', css: ['child.css'], imports: ['entry.js'] },
+      'entry.css': { file: 'entry.css', resourceType: 'style' },
+      'vendor.css': { file: 'vendor.css', resourceType: 'style' },
+      'page.css': { file: 'page.css', resourceType: 'style' },
+      'child.css': { file: 'child.css', resourceType: 'style' },
+    }
+    const expected = ['vendor.css', 'entry.css', 'child.css', 'page.css']
+
+    for (const dependencySetsCacheSize of [100, 0]) {
+      const ctxParentFirst = createRendererContext({ manifest, dependencySetsCacheSize })
+      expect(Object.keys(getRequestDependencies({ modules: new Set(['page.vue', 'child.vue']) }, ctxParentFirst).styles)).toEqual(expected)
+      expect(Object.keys(getRequestDependencies({ modules: new Set(['child.vue', 'page.vue']) }, ctxParentFirst).styles)).toEqual(expected)
+
+      const ctxChildFirst = createRendererContext({ manifest, dependencySetsCacheSize })
+      expect(Object.keys(getRequestDependencies({ modules: new Set(['child.vue', 'page.vue']) }, ctxChildFirst).styles)).toEqual(expected)
+      expect(Object.keys(getRequestDependencies({ modules: new Set(['page.vue', 'child.vue']) }, ctxChildFirst).styles)).toEqual(expected)
+
+      const ctxAllFirst = createRendererContext({ manifest, dependencySetsCacheSize })
+      expect(Object.keys(getAllDependencies(new Set(['page.vue', 'entry.js']), ctxAllFirst).styles)).toEqual(expected)
+      expect(Object.keys(getRequestDependencies({ modules: new Set(['page.vue']) }, ctxAllFirst).styles)).toEqual(expected)
+    }
   })
 })

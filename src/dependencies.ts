@@ -19,12 +19,7 @@ interface Tarjan {
   count: number
 }
 
-/**
- * A module's own stylesheets go after those of the modules it imports, the
- * order in which Vite loads them on the client (`__vitePreload`) and bundles
- * them, so rules of equal specificity in the importer win. A stylesheet an
- * import already brought in keeps that earlier position.
- */
+/** Own stylesheets follow imported chunks' styles so importer rules win at equal specificity. */
 function addOwnStyles(manifest: Manifest, css: readonly string[] | undefined, styles: ModuleDependencies['styles']) {
   for (const id of css || EMPTY) {
     const cssResource = manifest[id]
@@ -34,7 +29,7 @@ function addOwnStyles(manifest: Manifest, css: readonly string[] | undefined, st
   }
 }
 
-function collectComponent(manifest: Manifest, root: string, component: Map<string, ModuleDependencies>): ModuleDependencies {
+function collectComponent(manifest: Manifest, resolved: Resolved, root: string, component: Map<string, ModuleDependencies>): ModuleDependencies {
   const deps: ModuleDependencies = { scripts: {}, styles: {}, preload: {}, prefetch: {} }
   const visited = new Set<string>()
   const walk = (moduleId: string) => {
@@ -45,17 +40,18 @@ function collectComponent(manifest: Manifest, root: string, component: Map<strin
     }
     Object.assign(deps.preload, partial.preload)
     Object.assign(deps.prefetch, partial.prefetch)
-    for (const depId of manifest[moduleId]!.imports || EMPTY) {
-      if (component.has(depId) && !visited.has(depId)) {
-        walk(depId)
+    const meta = manifest[moduleId]!
+    for (const depId of meta.imports || EMPTY) {
+      if (component.has(depId)) {
+        if (!visited.has(depId)) {
+          walk(depId)
+        }
+      }
+      else {
+        Object.assign(deps.styles, resolved[depId]!.styles)
       }
     }
-    // after the cycle members it imports, as in `visit`
-    for (const id in partial.styles) {
-      if (!(id in deps.styles)) {
-        deps.styles[id] = partial.styles[id]!
-      }
-    }
+    addOwnStyles(manifest, meta.css, deps.styles)
   }
   walk(root)
   return deps
@@ -154,7 +150,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
   } while (member !== frame)
 
   for (const root of component.keys()) {
-    resolved[root] = collectComponent(manifest, root, component)
+    resolved[root] = collectComponent(manifest, resolved, root, component)
   }
   return lowlink
 }
