@@ -7,6 +7,8 @@ export interface ResourceMeta {
   isEntry?: boolean
   name?: string
   isDynamicEntry?: boolean
+  isWorker?: boolean
+  isWorkerEntry?: boolean
   sideEffects?: boolean
   imports?: string[]
   dynamicImports?: string[]
