@@ -19,7 +19,17 @@ interface Tarjan {
   count: number
 }
 
-function collectComponent(manifest: Manifest, root: string, component: Map<string, ModuleDependencies>): ModuleDependencies {
+/** Own stylesheets follow imported chunks' styles so importer rules win at equal specificity. */
+function addOwnStyles(manifest: Manifest, css: readonly string[] | undefined, styles: ModuleDependencies['styles']) {
+  for (const id of css || EMPTY) {
+    const cssResource = manifest[id]
+    if (cssResource && !(id in styles)) {
+      styles[id] = cssResource
+    }
+  }
+}
+
+function collectComponent(manifest: Manifest, resolved: Resolved, root: string, component: Map<string, ModuleDependencies>): ModuleDependencies {
   const deps: ModuleDependencies = { scripts: {}, styles: {}, preload: {}, prefetch: {} }
   const visited = new Set<string>()
   const walk = (moduleId: string) => {
@@ -28,14 +38,20 @@ function collectComponent(manifest: Manifest, root: string, component: Map<strin
     if (moduleId === root) {
       Object.assign(deps.scripts, partial.scripts)
     }
-    Object.assign(deps.styles, partial.styles)
     Object.assign(deps.preload, partial.preload)
     Object.assign(deps.prefetch, partial.prefetch)
-    for (const depId of manifest[moduleId]!.imports || EMPTY) {
-      if (component.has(depId) && !visited.has(depId)) {
-        walk(depId)
+    const meta = manifest[moduleId]!
+    for (const depId of meta.imports || EMPTY) {
+      if (component.has(depId)) {
+        if (!visited.has(depId)) {
+          walk(depId)
+        }
+      }
+      else {
+        Object.assign(deps.styles, resolved[depId]!.styles)
       }
     }
+    addOwnStyles(manifest, meta.css, deps.styles)
   }
   walk(root)
   return deps
@@ -66,7 +82,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
   for (const css of meta.css || EMPTY) {
     const cssResource = manifest[css]
     if (cssResource) {
-      deps.styles[css] = deps.prefetch[css] = cssResource
+      deps.prefetch[css] = cssResource
       if (cssResource.preload) {
         deps.preload[css] = cssResource
       }
@@ -109,6 +125,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
     Object.assign(deps.preload, depDeps.preload)
     Object.assign(deps.prefetch, depDeps.prefetch)
   }
+  addOwnStyles(manifest, meta.css, deps.styles)
 
   if (!frame) {
     resolved[moduleId] = deps
@@ -133,7 +150,7 @@ function visit(manifest: Manifest, resolved: Resolved, moduleId: string, tarjan:
   } while (member !== frame)
 
   for (const root of component.keys()) {
-    resolved[root] = collectComponent(manifest, root, component)
+    resolved[root] = collectComponent(manifest, resolved, root, component)
   }
   return lowlink
 }
