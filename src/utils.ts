@@ -12,7 +12,7 @@ export function isCSS(file: string): boolean {
   return IS_CSS_RE.test(file)
 }
 
-const IMAGE_RE = /^(?:jpe?g|png|svg|gif|webp|ico)$/
+const IMAGE_RE = /^(?:jpe?g|png|svg|gif|webp|avif|ico)$/
 const FONT_RE = /^(?:woff2?|ttf|otf|eot)$/
 const AUDIO_RE = /^(?:mp3|wav|ogg|flac|aac|m4a|wma|aiff|aif|au|raw|vox|opus)$/
 const VIDEO_RE = /^(?:mp4|webm|ogv|mkv|avi|mov|flv|wmv|mpg|mpeg|m4v|3gp|3g2|mxf|rm|rmvb|asf|asx|m3u8|m3u|pls|cue)$/

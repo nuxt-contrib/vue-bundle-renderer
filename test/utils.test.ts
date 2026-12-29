@@ -19,6 +19,10 @@ describe('parseResource extension extraction', () => {
     expect(parseResource('foo.js?v=123').resourceType).toBe('script')
   })
 
+  it('recognises avif as an image', () => {
+    expect(parseResource('foo.avif')).toMatchObject({ resourceType: 'image', mimeType: 'image/avif' })
+  })
+
   it('returns no resourceType for an extensionless path', () => {
     expect(parseResource('foo').resourceType).toBeUndefined()
   })
