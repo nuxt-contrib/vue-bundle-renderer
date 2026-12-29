@@ -959,7 +959,7 @@ export function getPreloadLinks(ssrContext: SSRContext, rendererContext: Rendere
     }
     result.push({
       rel: resource.module ? 'modulepreload' : 'preload',
-      as: resource.resourceType,
+      as: resource.resourceType ?? null,
       type: resource.mimeType ?? null,
       crossorigin: resource.resourceType === 'style' || resource.resourceType === 'font' || resource.resourceType === 'script' || resource.module ? '' : null,
       href: hrefFor(rendererContext, slot, resource),
@@ -985,7 +985,7 @@ export function getPrefetchLinks(ssrContext: SSRContext, rendererContext: Render
     }
     result.push({
       rel: 'prefetch',
-      as: resource.resourceType,
+      as: resource.resourceType ?? null,
       type: resource.mimeType ?? null,
       crossorigin: resource.resourceType === 'style' || resource.resourceType === 'font' || resource.resourceType === 'script' || resource.module ? '' : null,
       href: hrefFor(rendererContext, slot, resource),
